@@ -267,10 +267,11 @@ class stitch(object):
         for i in np.arange(len(fitsnames)):
             #Load data
             fitsname = fitsnames[i].split("/")[2]
-            print(fitsname)
             hdu = fits.open(self.path + fitsnames[i])
             hdr = hdu[0].header
             w = wcs2D(hdr)
+            print(fitsname)
+
             avePB = hdu[0].data
             #reproject                        
             reproj_rms, footprint = reproject_interp((avePB,w.to_header()), target_header, shape_out=size)
@@ -297,16 +298,24 @@ class stitch(object):
             hdu = fits.open(self.path + "tmp/avePB/reproj/" + fitsname[:-5] + "_avePB_large.fits")
             hdr = hdu[0].header
             w = wcs2D(hdr)
-            avePB.append(hdu[0].data)
+            data = hdu[0].data 
+            # print(data.ndim, "ndim array")
+            if data.ndim == 3: 
+                avePB.append(hdu[0].data[0])
+            elif data.ndim == 4:
+                avePB.append(hdu[0].data[0][0])
+            else:
+                avePB.append(hdu[0].data)
 
-        fields = [avePB[i] * avePB[i] for i in np.arange(len(avePB))]
-        stack = np.nansum(np.array(fields),0) / np.nansum(np.array(avePB),0)
+        # fields = [avePB[i] * avePB[i] for i in np.arange(len(avePB))]
+        # stack = np.nansum(np.array(fields),0) / np.nansum(np.array(avePB),0)
+        stack = np.nansum(avePB,0)
 
         #write on disk
         pathout=self.path+"tmp/avePB/reproj/"
         hdu0 = fits.PrimaryHDU(stack, header=target_header)
         hdulist = fits.HDUList([hdu0])
-        hdulist.writeto(pathout + filename[:-4] + "_large.fits", overwrite=True)
+        hdulist.writeto(pathout + "STACK" + "_avePB_large.fits", overwrite=True)
 
 
     def regrid(self, filename, beam=None, conv=True, verbose=False, check=False):
@@ -562,8 +571,8 @@ class stitch(object):
         return cfield
 
 
-    def stich_Tbmax(self, filename=None, target_header=None, size=None, ID=None, disk=False, 
-                verbose=False, target_dv=None, beam=None):
+    def stich_avePB(self, filename=None, filename_avePB=None, target_header=None, size=None, disk=False, 
+                verbose=False):
         #Read fitsnames
         my_file = open(filename, "r")        
         # reading the file
@@ -572,10 +581,10 @@ class stitch(object):
         my_file.close()
 
         #Read fitsnames
-        my_file = open(filename, "r")        
+        my_file = open(filename_avePB, "r")        
         # reading the file
         data = my_file.read()
-        fitsnames = data.split("\n")[:-1]
+        fitsnames_avePB = data.split("\n")[:-1]
         my_file.close()
         
         weights = []
@@ -587,28 +596,32 @@ class stitch(object):
             hdr = hdu[0].header
             w = wcs2D(hdr)
             rms = hdu[0].data
-            # rms[rms < 1.e-2] = np.nan ###############FIXME RECHECK IF ERROR
             weight = 1./rms**2.
             weight[weight != weight] = 0.
             weights.append(weight)
 
         rfields = []
-        for i in np.arange(len(fitsnames)):
-            fitsname = fitsnames[i].split("/")[2]
+        for i in np.arange(len(fitsnames_avePB)):
+            fitsname = fitsnames_avePB[i].split("/")[2]
             #Load data
-            fname = self.path + "tmp/Tbmax/reproj/" + fitsname[:-5] + "_Tbmax_large.fits"
+            fname = self.path + "tmp/avePB/reproj/" + fitsname[:-5] + "_avePB_large.fits"
             if verbose == True: print("Opening ", fname)
             hdu = fits.open(fname)
             hdr = hdu[0].header
             w = wcs2D(hdr)
             if verbose == True: print("shape = ", hdu[0].data.shape)
-            if verbose == True: print("Stitching Tbmax...")
-            field = hdu[0].data
-            # field[field != field] = 0. #################FIXME
+            if verbose == True: print("Stitching avePB...")
+            data = hdu[0].data
+            if data.ndim == 3: 
+                rfields.append(hdu[0].data[0])
+            elif data.ndim == 4:
+                rfields.append(hdu[0].data[0][0])
+            else:
+                rfields.append(hdu[0].data)
 
-            #Reproject                        
-            rfield, footprint = reproject_interp((field,w.to_header()), target_header, shape_out=size)
-            rfields.append(rfield)            
+            # #reproject                        
+            # rfield, footprint = reproject_interp((field,w.to_header()), target_header, shape_out=size)
+            # rfields.append(rfield)            
 
         wfields = np.array([weights[i]*rfields[i] for i in np.arange(len(fitsnames))])
         cfield = np.nansum(wfields,0) / np.nansum(weights,0)
@@ -616,40 +629,22 @@ class stitch(object):
             
         if disk == True:
             #Write on disk
-            pathout=self.path+"tmp/Tbmax/reproj/"
+            pathout=self.path+"tmp/avePB/reproj/"
             hdu0 = fits.PrimaryHDU(cfield, header=target_header)
             hdulist = fits.HDUList([hdu0])
-            hdulist.writeto(pathout + "Tbmax_comined_GASKAP_MG_all.fits", overwrite=True)
+            hdulist.writeto(pathout + "avePB_combined_GASKAP_MG_all_new.fits", overwrite=True)
         
         return cfield
 
 
     def stich_all(self, filename, target_header=None, target_header_3D=None, size=None, ID_start=None, ID_end=None, disk=False, 
                   target_dv=None, beam=None, verbose=None, fileout=None, check=None):
-        # #Read fitsnames avePB
-        # my_file = open(filename_avePB, "r")        
-        # # reading the file
-        # data = my_file.read()
-        # fitsnames_avePB = data.split("\n")[:-1]
-        # my_file.close()
-
         #Read fitsnames
         my_file = open(filename, "r")        
         # reading the file
         data = my_file.read()
         fitsnames = data.split("\n")[:-1]
         my_file.close()
-
-        # weights = []
-        # for i in np.arange(len(fitsnames_avePB)):
-        #     fitsname = fitsnames_avePB[i].split("/")[2]
-        #     #Open reprojected map
-        #     fnamen = self.path + "tmp/avePB/reproj/" + fitsname[:-5] + "_avePB_large.fits"
-        #     if verbose == True: print("Opening ", fnamen)
-        #     hdu = fits.open(fnamen)
-        #     field_avePB = hdu[0].data
-        #     field_avePB[field_avePB == 0.] = np.nan
-        #     weights.append(field_avePB)
 
         nv = ID_end - ID_start
         cube = np.zeros((nv,size[0],size[1]))
@@ -766,37 +761,38 @@ if __name__ == '__main__':
     core = stitch(hdr=None, path=path)
     #Regrid the data to 30' but Nyquist sampling
     # filename="./FILES/files_LMC-fg.txt"
-    filename="./FILES/files_LMC.txt"
-    # filename="./FILES/files_all_MG.txt"
+    # filename="./FILES/files_LMC.txt"
+    filename="./FILES/files_all_JAMES.txt"
+    filename_avePB="./FILES/files_all_JAMES_avePB.txt"
         
     vmin, vmax = core.get_vrange(filename)
     print("vmin = ", vmin, "vmax = ", vmax)
     
     #START HERE
-    #LMC only for GASKAP                                                                           
-    c = SkyCoord(75.895*u.deg, -69.676*u.deg, frame="icrs")
-    reso = 0.00333333 #This is 30'' devided by 2.5
-    sizex = int(5400); sizey = int(4500)
-    target_wcs = set_wcs(sizex, sizey, 'RA---TAN', 'DEC--TAN', reso, c.icrs.ra.value, c.icrs.dec.value)
-    target_header = target_wcs.to_header()
-    size = (sizex,sizey)
-
-    # #Header large mosaic
-    # glon = 287.7; glat = -38.7
-    # c = SkyCoord(glon*u.deg, glat*u.deg, frame='galactic')
-    # reso = 0.00333333 * 2
-    # sizex = int(6400 / 2); sizey = int(10200 / 2)
+    # #LMC only for GASKAP                                                                           
+    # c = SkyCoord(75.895*u.deg, -69.676*u.deg, frame="icrs")
+    # reso = 0.00333333 #This is 30'' devided by 2.5
+    # sizex = int(5400); sizey = int(4500)
     # target_wcs = set_wcs(sizex, sizey, 'RA---TAN', 'DEC--TAN', reso, c.icrs.ra.value, c.icrs.dec.value)
     # target_header = target_wcs.to_header()
     # size = (sizex,sizey)
 
-    beam = 30*u.arcsec
+    #Header large mosaic
+    glon = 287.7; glat = -38.7
+    c = SkyCoord(glon*u.deg, glat*u.deg, frame='galactic')
+    reso = 0.00333333 * 2 #FIXME now at 60''
+    sizex = int(6400 / 2); sizey = int(10200 / 2) #FIXME is now at 60''
+    target_wcs = set_wcs(sizex, sizey, 'RA---TAN', 'DEC--TAN', reso, c.icrs.ra.value, c.icrs.dec.value)
+    target_header = target_wcs.to_header()
+    size = (sizex,sizey)
+
+    beam = 60*u.arcsec
     target_dv = 1*u.km/u.s
     conv = True
     verbose = False
     check = False #no computation, check only output write
     disk = True   #write output on disk
-    fileout = path + "tmp/PPV/30arcsec/1kms/combined/Tb_combined_LMC_full.fits" 
+    fileout = path + "tmp/PPV/60arcsec/1kms/combined/Tb_combined_MG_James_60arcsec.fits" 
     v = np.arange(vmin,vmax+target_dv.value, target_dv.value)
     
     ID_start = 0
@@ -814,11 +810,20 @@ if __name__ == '__main__':
     path_sd = "/priv/avatar/amarchal/GASS/data/"
     fitsname_sd = "GASS_HI_LMC_foreground_cube.fits"
 
-    #Reproject noise
-    core.write_rms_maps(filename)
-    core.reproj_rms_maps(filename, target_header, size)
-    #Stack noise maps on single header
-    core.stack_reproj_rms_maps(filename, target_header)
+    #Write noise maps
+    print("write noise maps; "); core.write_rms_maps(filename)
+    #reproject noise and avePB
+    print("reproj noise maps; "); core.reproj_rms_maps(filename, target_header, size)
+    print("reproj avePB maps; "); core.reproj_avePB_maps(filename_avePB, target_header, size)
+    #Stack noise and avePB maps on single header
+    print("stack noise maps; "); core.stack_reproj_rms_maps(filename, target_header)
+    print("stack avePB maps; "); core.stack_reproj_avePB_maps(filename_avePB, target_header)
+    # Stich avePB maps
+    print("stitch avePB maps; "); core.stich_avePB(filename, filename_avePB, target_header,
+                                                   size, disk=disk, verbose=verbose)
+
+    stop
+    
     #Regrid spatially and spectrally
     core.regrid(filename, beam=beam, conv=conv, verbose=verbose, check=check)
     core.regrid_v(filename, target_dv=target_dv, vmin=vmin, vmax=vmax, beam=beam, check=check)
