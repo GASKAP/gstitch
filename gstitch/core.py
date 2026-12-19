@@ -470,8 +470,8 @@ class stitch(object):
             print("interp vmin = ", vmin, "interp vmax = ", vmax, "vmin = ", np.min(v), "vmax = ", np.max(v))
             uu = np.arange(vmin,vmax+target_resolution.value, target_resolution.value) #FIXME IF BUG
             #get position vmin and vmax                                                                              
-            idx_min = np.where(uu > np.min(v))[0][0]
-            idx_max = np.where(uu < np.max(v))[0][::-1][0]
+            idx_min = np.where(uu >= np.min(v))[0][0]
+            idx_max = np.where(uu <= np.max(v))[0][::-1][0]
 
             print("idmin", uu[idx_min], "idmax", uu[idx_max])
             print("cube shape = ", cube.shape)
@@ -490,9 +490,11 @@ class stitch(object):
                         if target_dv.value < np.abs(dv):
                             y = cube[:,i,j]
                         else:
-                            y = convolve_fft(cube[:,i,j], kernel, allow_huge=True)
+                            # NaN outside the spectrum, so that the kernel is renormalised over the channels that
+                            # exist; padding with 0 would dim the end channels
+                            y = convolve_fft(cube[:,i,j], kernel, allow_huge=True, boundary='fill', fill_value=np.nan)
                         f = interpolate.interp1d(v, y)
-                        regrid[idx_min:idx_max,i,j] = f(uu[idx_min:idx_max])            
+                        regrid[idx_min:idx_max+1,i,j] = f(uu[idx_min:idx_max+1])
 
             #Update original header                                                              
             hdr["CRPIX3"] = 1

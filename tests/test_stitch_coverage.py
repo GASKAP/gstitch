@@ -101,3 +101,10 @@ def test_no_field_is_blank(stitched):
     v, cube = stitched
     for vel in (96, 144):
         assert np.all(np.isnan(_channel(v, cube, vel)))
+
+
+def test_edge_channels_kept_and_not_dimmed(stitched):
+    # 100 and 120 km/s are the first and last channels of B, 140 km/s the last of A.
+    v, cube = stitched
+    for vel in (100, 120, 140):
+        np.testing.assert_allclose(_channel(v, cube, vel), 1.0, rtol=1e-6)
