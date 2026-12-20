@@ -36,6 +36,29 @@ def wcs2D(hdr):
     # w.wcs.Wcsprm = [hdr['LONPOLE'], hdr['LATPOLE']]
     return w
 
+def combine_fields(weights, fields):
+    """Weighted mean of one channel over the fields that have data in it.
+
+    A field enters the numerator and the denominator only where its channel holds data.
+    Leaving its weight in the denominator where it has none would scale the mean by the
+    weight share of the fields present, e.g. W_A / (W_A + W_B) where only A observed.
+    Exact zeros count as no data: earlier versions of regrid_v wrote 0 outside a field's
+    velocity range, and astropy's convolve_fft writes 0 where the kernel sees no finite
+    value (inside a NaN gap wider than the kernel). A noisy sky value is never exactly 0.
+    Pixels with no field are NaN.
+    """
+    wsum = np.zeros(np.shape(fields[0]))
+    num = np.zeros(np.shape(fields[0]))
+    for weight, field in zip(weights, fields):
+        present = np.isfinite(field) & (field != 0.) & np.isfinite(weight) & (weight > 0.)
+        w = np.where(present, weight, 0.)
+        wsum += w
+        num += w * np.where(present, field, 0.)
+    cfield = np.full(wsum.shape, np.nan)
+    np.divide(num, wsum, out=cfield, where=wsum > 0.)
+    return cfield
+
+
 class stitch(object):
     def __init__(self, hdr=None, path=None):
         super(stitch, self).__init__()
@@ -450,14 +473,16 @@ class stitch(object):
             print("interp vmin = ", vmin, "interp vmax = ", vmax, "vmin = ", np.min(v), "vmax = ", np.max(v))
             uu = np.arange(vmin,vmax+target_resolution.value, target_resolution.value) #FIXME IF BUG
             #get position vmin and vmax                                                                              
-            idx_min = np.where(uu > np.min(v))[0][0]
-            idx_max = np.where(uu < np.max(v))[0][::-1][0]
+            idx_min = np.where(uu >= np.min(v))[0][0]
+            idx_max = np.where(uu <= np.max(v))[0][::-1][0]
 
             print("idmin", uu[idx_min], "idmax", uu[idx_max])
             print("cube shape = ", cube.shape)
 
             #Regrid v  
-            regrid = np.zeros((len(uu),cube.shape[1],cube.shape[2]))
+            # NaN, not 0, where the field has no data (outside its velocity range or a blank
+            # spectrum), so that stich_v leaves the field out there instead of averaging in zeros
+            regrid = np.full((len(uu),cube.shape[1],cube.shape[2]), np.nan)
             print("cube regrid shape = ", regrid.shape)
 
             if check == False:
@@ -468,9 +493,11 @@ class stitch(object):
                         if target_dv.value < np.abs(dv):
                             y = cube[:,i,j]
                         else:
-                            y = convolve_fft(cube[:,i,j], kernel, allow_huge=True)
+                            # NaN outside the spectrum, so that the kernel is renormalised over the channels that
+                            # exist; padding with 0 would dim the end channels
+                            y = convolve_fft(cube[:,i,j], kernel, allow_huge=True, boundary='fill', fill_value=np.nan)
                         f = interpolate.interp1d(v, y)
-                        regrid[idx_min:idx_max,i,j] = f(uu[idx_min:idx_max])            
+                        regrid[idx_min:idx_max+1,i,j] = f(uu[idx_min:idx_max+1])
 
             #Update original header                                                              
             hdr["CRPIX3"] = 1
@@ -557,9 +584,7 @@ class stitch(object):
             rfield, footprint = reproject_interp((field,w.to_header()), target_header, shape_out=size)
             rfields.append(rfield)            
 
-        wfields = np.array([weights[i]*rfields[i] for i in np.arange(len(fitsnames))])
-        cfield = np.nansum(wfields,0) / np.nansum(weights,0)
-        # cfield[cfield == 0.] = np.nan
+        cfield = combine_fields(weights, rfields)
             
         if disk == True:
             #Write on disk
