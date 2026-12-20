@@ -42,15 +42,18 @@ def combine_fields(weights, fields):
     A field enters the numerator and the denominator only where its channel holds data.
     Leaving its weight in the denominator where it has none would scale the mean by the
     weight share of the fields present, e.g. W_A / (W_A + W_B) where only A observed.
-    Exact zeros count as no data because earlier versions of regrid_v wrote 0 there.
+    Exact zeros count as no data: earlier versions of regrid_v wrote 0 outside a field's
+    velocity range, and astropy's convolve_fft writes 0 where the kernel sees no finite
+    value (inside a NaN gap wider than the kernel). A noisy sky value is never exactly 0.
     Pixels with no field are NaN.
     """
     wsum = np.zeros(np.shape(fields[0]))
     num = np.zeros(np.shape(fields[0]))
     for weight, field in zip(weights, fields):
         present = np.isfinite(field) & (field != 0.) & np.isfinite(weight) & (weight > 0.)
-        wsum += np.where(present, weight, 0.)
-        num += np.where(present, weight * field, 0.)
+        w = np.where(present, weight, 0.)
+        wsum += w
+        num += w * np.where(present, field, 0.)
     cfield = np.full(wsum.shape, np.nan)
     np.divide(num, wsum, out=cfield, where=wsum > 0.)
     return cfield
